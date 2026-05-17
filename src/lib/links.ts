@@ -14,6 +14,13 @@ export function appleMusicSearchUrl(artist: string, title: string): string {
   return `https://music.apple.com/us/search?term=${encodeURIComponent(`${artist} ${title}`)}`;
 }
 
+// Discogs has dramatically richer personnel data than MusicBrainz does, so
+// the fallback "find this on Discogs" link is genuinely useful when MB's
+// recording-level relations are empty (which is most older albums).
+export function discogsSearchUrl(artist: string, title: string): string {
+  return `https://www.discogs.com/search/?q=${encodeURIComponent(`${artist} ${title}`)}&type=release`;
+}
+
 // MusicBrainz returns external relation types like "discogs" or "official
 // homepage". Map them to a friendly label + a sort weight so the most
 // useful ones come first.
