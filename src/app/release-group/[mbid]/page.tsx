@@ -155,26 +155,46 @@ export default async function ReleaseGroupPage({
             <h2 className="text-xs uppercase tracking-widest text-muted mb-3">Personnel</h2>
             {!rg.hasRichPersonnel && (
               <div className="text-xs text-muted border border-panel-border rounded p-2.5 mb-3 bg-panel/40">
-                MusicBrainz doesn&apos;t have detailed sidemen credits for this release. The list
-                below shows the billed artist(s) only. For full credits, try the Discogs link in
-                the header.
+                Neither MusicBrainz nor Discogs surfaced detailed sidemen credits for this release.
+                The list below shows the billed artist(s) only.
               </div>
             )}
             {rg.personnel.length === 0 ? (
               <p className="text-muted text-sm">No personnel data available.</p>
             ) : (
               <ul className="space-y-2">
-                {rg.personnel.slice(0, 40).map((p) => (
-                  <li key={p.id} className="border-b border-panel-border pb-2 last:border-0">
-                    <Link href={`/artist/${p.id}`} className="block hover:text-accent">
-                      <span className="text-sm">{p.name}</span>
-                    </Link>
-                    <span className="block text-xs text-muted">
-                      {p.roles.slice(0, 6).join(" · ")}
-                      {p.roles.length > 6 && ` · +${p.roles.length - 6}`}
-                    </span>
-                  </li>
-                ))}
+                {rg.personnel.slice(0, 60).map((p) => {
+                  const href = p.id ? `/artist/${p.id}` : `/search?q=${encodeURIComponent(p.name)}`;
+                  const sourceTag = p.source === "discogs" ? "D" : p.source === "both" ? "M+D" : "M";
+                  const sourceTitle =
+                    p.source === "discogs"
+                      ? "Credit from Discogs. Click the name to search MusicBrainz."
+                      : p.source === "both"
+                        ? "Credit from MusicBrainz and Discogs."
+                        : "Credit from MusicBrainz.";
+                  return (
+                    <li
+                      key={`${p.source}-${p.id ?? p.name}`}
+                      className="border-b border-panel-border pb-2 last:border-0"
+                    >
+                      <div className="flex items-baseline gap-2">
+                        <Link href={href} className="text-sm hover:text-accent">
+                          {p.name}
+                        </Link>
+                        <span
+                          title={sourceTitle}
+                          className="font-mono text-[9px] text-muted/60 border border-panel-border rounded px-1"
+                        >
+                          {sourceTag}
+                        </span>
+                      </div>
+                      <span className="block text-xs text-muted">
+                        {p.roles.slice(0, 8).join(" · ")}
+                        {p.roles.length > 8 && ` · +${p.roles.length - 8}`}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </section>

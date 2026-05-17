@@ -7,6 +7,8 @@
 // The User-Agent is required by their TOS; identify the project + a
 // contact URL so they can email if something's wrong.
 
+import { fetchDiscogsCredits } from "./discogs";
+
 const UA = "personnel/0.1 (https://github.com/c-tonneslan/personnel)";
 const BASE = "https://musicbrainz.org/ws/2";
 
@@ -246,13 +248,16 @@ export interface Track {
 }
 
 export interface PersonnelEntry {
-  id: string;
+  // MusicBrainz MBID if the person is in MB, null if they came from
+  // Discogs only. The UI uses this to decide whether to link directly to
+  // an /artist page or fall back to a /search?q=name link.
+  id: string | null;
   name: string;
-  // Every distinct role this person is credited for on the release,
-  // collected across release-level and recording-level relations.
-  // Example: ["tenor saxophone", "composer (some tracks)", "producer"].
   roles: string[];
   tracks: string[];
+  // Where this entry's data came from: "mb" (MusicBrainz only), "discogs"
+  // (Discogs only), or "both" (merged from both).
+  source: "mb" | "discogs" | "both";
 }
 
 export interface ReleaseGroupDetail {
@@ -403,38 +408,77 @@ export async function getReleaseGroup(mbid: string): Promise<ReleaseGroupDetail 
     }
   }
 
-  // Build the personnel rollup. Three sources, merged on artist id:
-  //   1. release-level artist relations (producer, engineer, etc.)
-  //   2. recording-level artist relations (instrumentalist, vocalist)
-  //   3. track artist-credit (the headliner, fallback if 1+2 are empty)
-  // Each source contributes roles. We dedupe roles per person so an
-  // engineer credited on every track doesn't show up 12 times.
+  // Personnel rollup, merged across sources. Each entry is keyed by either
+  // a MusicBrainz MBID (when we have one) or the lowercased artist name
+  // (for Discogs-only entries that don't map to an MB id). If a name shows
+  // up in both MB and Discogs, the entries collapse into one merged record.
   const personnelMap = new Map<string, PersonnelEntry>();
-  const addRole = (artistId: string, name: string, role: string, trackTitle: string | null) => {
-    const entry = personnelMap.get(artistId) ?? { id: artistId, name, roles: [], tracks: [] };
+  const nameKeyToMbKey = new Map<string, string>();
+
+  const upsertMb = (mbid: string, name: string, role: string, trackTitle: string | null) => {
+    const key = `mb:${mbid}`;
+    nameKeyToMbKey.set(`name:${name.toLowerCase()}`, key);
+    const entry =
+      personnelMap.get(key) ?? { id: mbid, name, roles: [], tracks: [], source: "mb" as const };
     if (!entry.roles.includes(role)) entry.roles.push(role);
     if (trackTitle && !entry.tracks.includes(trackTitle)) entry.tracks.push(trackTitle);
-    personnelMap.set(artistId, entry);
+    personnelMap.set(key, entry);
   };
 
-  let richRelCount = 0;
+  const upsertDiscogs = (name: string, role: string, trackTitle: string | null) => {
+    // If this name already has an MB entry, fold the Discogs role into it.
+    const mappedKey = nameKeyToMbKey.get(`name:${name.toLowerCase()}`);
+    if (mappedKey) {
+      const entry = personnelMap.get(mappedKey)!;
+      if (!entry.roles.includes(role)) entry.roles.push(role);
+      if (trackTitle && !entry.tracks.includes(trackTitle)) entry.tracks.push(trackTitle);
+      entry.source = "both";
+      return;
+    }
+    const key = `name:${name.toLowerCase()}`;
+    const entry =
+      personnelMap.get(key) ?? { id: null, name, roles: [], tracks: [], source: "discogs" as const };
+    if (!entry.roles.includes(role)) entry.roles.push(role);
+    if (trackTitle && !entry.tracks.includes(trackTitle)) entry.tracks.push(trackTitle);
+    personnelMap.set(key, entry);
+  };
+
+  let mbRichRelCount = 0;
   for (const r of representative?.relations ?? []) {
     if (r.artist && PERSONNEL_REL_TYPES.has(r.type)) {
-      addRole(r.artist.id, r.artist.name, formatRole(r), null);
-      richRelCount++;
+      upsertMb(r.artist.id, r.artist.name, formatRole(r), null);
+      mbRichRelCount++;
     }
   }
   for (const t of tracks) {
     for (const rel of t.relations) {
-      addRole(rel.artist.id, rel.artist.name, formatRole(rel), t.title);
-      richRelCount++;
+      upsertMb(rel.artist.id, rel.artist.name, formatRole(rel), t.title);
+      mbRichRelCount++;
     }
   }
-  // Track artist-credit (the billed artist). Always include so the
-  // headliner is in the personnel list even when there's no other data.
   for (const t of tracks) {
     for (const ac of t.artistCredit) {
-      addRole(ac.id, ac.name, "credited artist", t.title);
+      upsertMb(ac.id, ac.name, "credited artist", t.title);
+    }
+  }
+
+  // Discogs pass. Only invoked when MusicBrainz personnel is thin, since
+  // Discogs is slower (one search + one master fetch + one release fetch
+  // = 3 sequential calls at ~1s each). When MB already has rich data we
+  // skip Discogs to keep the page snappy.
+  const primaryArtistName =
+    (rg["artist-credit"] ?? []).map((ac) => ac.artist.name).join(" & ") || "";
+  const year = rg["first-release-date"]
+    ? parseInt(rg["first-release-date"].slice(0, 4), 10) || null
+    : null;
+  let discogsCount = 0;
+  if (mbRichRelCount === 0 && primaryArtistName) {
+    const discogsCredits = await fetchDiscogsCredits(primaryArtistName, rg.title, year);
+    if (discogsCredits) {
+      for (const c of discogsCredits) {
+        upsertDiscogs(c.name, c.role, c.trackTitle);
+        discogsCount++;
+      }
     }
   }
 
@@ -456,10 +500,13 @@ export async function getReleaseGroup(mbid: string): Promise<ReleaseGroupDetail 
     releaseTitle: representative?.title ?? null,
     tracks,
     personnel: Array.from(personnelMap.values()).sort((a, b) => {
-      // Order: most tracks first, then alphabetical
-      if (b.tracks.length !== a.tracks.length) return b.tracks.length - a.tracks.length;
+      // Order: most tracks first, then alphabetical. Discogs entries with
+      // only release-level credits have 0 tracks but still get full visibility.
+      const aw = a.tracks.length || (a.source === "discogs" ? 0.5 : 0);
+      const bw = b.tracks.length || (b.source === "discogs" ? 0.5 : 0);
+      if (bw !== aw) return bw - aw;
       return a.name.localeCompare(b.name);
     }),
-    hasRichPersonnel: richRelCount > 0,
+    hasRichPersonnel: mbRichRelCount > 0 || discogsCount > 0,
   };
 }
