@@ -4,7 +4,7 @@ import SearchBar from "@/components/SearchBar";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  metadataBase: new URL("https://personnel.vercel.app"),
+  metadataBase: new URL("https://personnel-iota.vercel.app"),
   title: "personnel",
   description:
     "Trace who played on what record. Walk the network from any musician to any other.",
