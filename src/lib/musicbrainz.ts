@@ -12,14 +12,21 @@ import { fetchDiscogsCredits } from "./discogs";
 const UA = "personnel/0.1 (https://github.com/c-tonneslan/personnel)";
 const BASE = "https://musicbrainz.org/ws/2";
 
-let lastRequestAt = 0;
+let nextSlotAt = 0;
 const MIN_GAP_MS = 1100; // a hair over 1s to be polite
 
 async function rateLimitedFetch(url: string): Promise<Response> {
+  // Reserve a slot synchronously before awaiting. The old version only
+  // updated the timestamp after sleeping, so two concurrent calls would
+  // both read the same stale value, both wait the same delay, and both
+  // fetch at the same instant -- which is exactly the rate limit we
+  // were trying to dodge. Now each call eagerly bumps the cursor, so
+  // overlapping callers actually queue.
   const now = Date.now();
-  const wait = Math.max(0, MIN_GAP_MS - (now - lastRequestAt));
+  const slot = Math.max(now, nextSlotAt);
+  nextSlotAt = slot + MIN_GAP_MS;
+  const wait = slot - now;
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastRequestAt = Date.now();
   return fetch(url, {
     headers: { "User-Agent": UA, Accept: "application/json" },
     next: { revalidate: 3600 },
