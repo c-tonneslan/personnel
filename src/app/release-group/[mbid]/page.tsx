@@ -67,7 +67,7 @@ export default async function ReleaseGroupPage({
               rel="noopener noreferrer"
               className="text-xs font-mono px-3 py-1.5 rounded border border-accent/40 text-accent hover:bg-accent/10"
             >
-              Listen on {l.label} →
+              Find on {l.label} →
             </a>
           ))}
           {externalLinks.map((l, i) => (

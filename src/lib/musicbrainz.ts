@@ -36,13 +36,16 @@ async function rateLimitedFetch(url: string): Promise<Response> {
 async function get<T>(path: string, params: Record<string, string | number>): Promise<T | null> {
   const qs = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), fmt: "json" });
   const url = `${BASE}${path}?${qs}`;
-  try {
-    const r = await rateLimitedFetch(url);
-    if (!r.ok) return null;
-    return (await r.json()) as T;
-  } catch {
-    return null;
+  const r = await rateLimitedFetch(url);
+  // 404 is the "this thing doesn't exist" answer; everything else
+  // (rate limits, gateway errors, network blips, parse failures) bubbles
+  // up so route-level error.tsx can show "MusicBrainz is unavailable"
+  // instead of the same 404 page the artist-not-found case uses.
+  if (r.status === 404) return null;
+  if (!r.ok) {
+    throw new Error(`MusicBrainz ${r.status} on ${path}`);
   }
+  return (await r.json()) as T;
 }
 
 // --- search ----------------------------------------------------------------

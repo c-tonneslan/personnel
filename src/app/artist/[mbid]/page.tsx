@@ -15,6 +15,7 @@ export default async function ArtistPage({
   if (!artist) notFound();
 
   const byYear = groupByYear(artist.releaseGroups);
+  const UNKNOWN_YEAR = 9999;
   const years = Array.from(byYear.keys()).sort((a, b) => a - b);
 
   return (
@@ -65,7 +66,9 @@ export default async function ArtistPage({
             <ol className="space-y-6">
               {years.map((year) => (
                 <li key={year} className="grid grid-cols-[60px_1fr] gap-4">
-                  <div className="font-mono text-sm text-muted pt-1">{year}</div>
+                  <div className="font-mono text-sm text-muted pt-1">
+                    {year === UNKNOWN_YEAR ? "—" : year}
+                  </div>
                   <ul className="space-y-1.5">
                     {byYear.get(year)!.map((rg) => (
                       <li key={rg.id}>
