@@ -12,14 +12,18 @@
 const UA = "personnel/0.1 (https://github.com/c-tonneslan/personnel)";
 const BASE = "https://api.discogs.com";
 
-let lastRequestAt = 0;
+let nextSlotAt = 0;
 const MIN_GAP_MS = 1100; // ~55 req/min, well inside the 60/min cap with token
 
 async function rateLimited<T>(url: string): Promise<T | null> {
+  // Reserve a slot synchronously before awaiting, same fix as musicbrainz.ts
+  // (7ea2241): updating the timestamp only after the sleep let concurrent
+  // callers read the same stale value and fire together.
   const now = Date.now();
-  const wait = Math.max(0, MIN_GAP_MS - (now - lastRequestAt));
+  const slot = Math.max(now, nextSlotAt);
+  nextSlotAt = slot + MIN_GAP_MS;
+  const wait = slot - now;
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastRequestAt = Date.now();
   const token = process.env.DISCOGS_TOKEN;
   const sep = url.includes("?") ? "&" : "?";
   const fullUrl = token ? `${url}${sep}token=${token}` : url;
